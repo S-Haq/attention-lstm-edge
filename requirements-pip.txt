@@ -1,0 +1,6 @@
+accelerate==0.21.0
+nlpaug==1.1.11
+captum
+scikit-learn-extra==0.3.0
+einops==0.6.1
+

@@ -1,0 +1,62 @@
+
+import torch
+from torch.utils.data import Dataset, DataLoader, random_split
+import pandas as pd
+import numpy as np
+from sklearn.preprocessing import StandardScaler, LabelBinarizer
+
+class DualModalDataset(Dataset):
+    def __init__(self, df, seq_length=10, tabular_aug=True, mode='train'):
+        self.seq_length = seq_length
+        self.mode = mode
+        self.tabular_aug = tabular_aug
+
+        # Numeric tabular only
+        numeric_cols = df.select_dtypes(include=[np.number]).columns
+        df_num = df[numeric_cols].fillna(df[numeric_cols].mean())
+
+        self.tabular_scaler = StandardScaler()
+        self.tabular_data = self.tabular_scaler.fit_transform(df_num.values)
+
+        # Dummy text embeddings (fixed, no deps)
+        n_samples = len(df_num)
+        self.text_data = np.random.randn(n_samples, 768)  # BERT dim
+
+        # Multi-label targets (first 3 numeric cols or dummy)
+        target_cols = numeric_cols[:3] if len(numeric_cols) >= 3 else numeric_cols
+        self.lb = LabelBinarizer()
+        targets = df[target_cols].fillna(0).values
+        self.targets = self.lb.fit_transform(targets)
+
+    def __len__(self):
+        min_len = min(len(self.tabular_data), len(self.text_data), len(self.targets))
+        return max(0, min_len - self.seq_length + 1)
+
+    def __getitem__(self, idx):
+        tab_seq = self.tabular_data[idx:idx+self.seq_length]
+        text_seq = self.text_data[idx:idx+self.seq_length]
+        labels = self.targets[idx+self.seq_length]
+
+        if self.tabular_aug and self.mode == 'train':
+            noise = np.random.normal(0, 0.01, tab_seq.shape)
+            tab_seq = tab_seq + noise
+
+        return {
+            'tab_seq': torch.FloatTensor(tab_seq),
+            'text_seq': torch.FloatTensor(text_seq),
+            'labels': torch.FloatTensor(labels)
+        }
+
+def create_dual_dataloaders(csv_path, seq_length=10, batch_size=32, train_split=0.8):
+    df = pd.read_csv(csv_path)
+    dataset = DualModalDataset(df, seq_length)
+
+    train_size = int(train_split * len(dataset))
+    val_size = len(dataset) - train_size
+    train_ds, val_ds = random_split(dataset, [train_size, val_size])
+
+    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
+    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
+
+    return train_loader, val_loader, dataset.tabular_scaler
+
